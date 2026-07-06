@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>今晚吃什么·命运轮盘</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="oracle-panel" aria-label="今晚吃什么命运轮盘">
+        <canvas class="confetti-canvas" id="confettiCanvas" aria-hidden="true"></canvas>
+        <div class="title-block">
+          <p class="kicker">今日饭运司 · 临时判决处</p>
+          <h1>今晚吃什么</h1>
+          <p class="subtitle">命运负责转，晚饭负责香。</p>
+        </div>
+
+        <div class="status-strip" id="dailyStatus">正在校准今日饭运...</div>
+        <div class="stats-strip" id="statsStrip">正在翻阅饭运档案...</div>
+
+        <aside class="mascot" id="mascot" aria-label="饭运使者">
+          <div class="mascot-face" id="mascotFace">🍙</div>
+          <p id="mascotLine">饭运使者已就位。</p>
+        </aside>
+
+        <div class="ritual-layout">
+          <section class="wheel-zone" aria-label="菜系转盘">
+            <div class="pointer" aria-hidden="true"></div>
+            <div class="wheel-wrap">
+              <canvas id="wheelCanvas" width="640" height="640" aria-label="命运转盘"></canvas>
+              <div class="wheel-center">
+                <span>饭运</span>
+              </div>
+            </div>
+            <button class="primary-action" id="startBtn" type="button">开始今日饭运</button>
+          </section>
+
+          <section class="card-zone" aria-label="事件卡">
+            <div class="card-stage" id="cardStage">
+              <div class="event-card" id="eventCard">
+                <div class="card-face card-back">
+                  <p>事件卡</p>
+                  <span>命运附加条款</span>
+                </div>
+                <div class="card-face card-front">
+                  <p class="card-type" id="cardType">待抽取</p>
+                  <h2 id="cardTitle">请先转动轮盘</h2>
+                  <p id="cardText">晚饭的判决书尚未盖章。</p>
+                </div>
+              </div>
+            </div>
+            <div class="phase-text" id="phaseText">请保持一点点仪式感。</div>
+          </section>
+        </div>
+      </section>
+
+      <section class="result-section" id="resultSection" hidden>
+        <article class="result-card" id="resultCard">
+          <p class="result-eyebrow">今日饭运宣判</p>
+          <p class="case-no" id="caseNo">饭字第 ---- 号判决</p>
+          <div class="result-icon" id="resultIcon">🍽️</div>
+          <h2 id="resultCuisine">--</h2>
+          <div class="result-event" id="resultEvent">--</div>
+          <p class="verdict" id="resultVerdict">--</p>
+          <p class="crowd-stat" id="crowdStat">--</p>
+          <p class="stamp">已由命运轮盘盖章</p>
+        </article>
+
+        <div class="action-row">
+          <button class="secondary-action" id="saveBtn" type="button">保存图片</button>
+          <button class="secondary-action" id="shareBtn" type="button">分享</button>
+          <button class="secondary-action" id="appealBtn" type="button">申诉一次</button>
+          <button class="secondary-action" id="againBtn" type="button">再抽一次</button>
+        </div>
+      </section>
+    </main>
+
+    <dialog class="appeal-dialog" id="appealDialog">
+      <form method="dialog" class="appeal-box">
+        <p class="result-eyebrow">饭运申诉处</p>
+        <h2>申请重判</h2>
+        <p id="appealPrompt">请输入指定好话，饭运使者才会考虑重开庭。</p>
+        <input id="appealInput" type="text" autocomplete="off" />
+        <div class="action-row">
+          <button class="secondary-action" value="cancel" type="submit">取消</button>
+          <button class="primary-action compact" id="appealSubmit" value="default" type="button">提交申诉</button>
+        </div>
+      </form>
+    </dialog>
+
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <canvas id="shareCanvas" width="1080" height="1440" hidden></canvas>
+    <script src="./app.js"></script>
+  </body>
+</html>
