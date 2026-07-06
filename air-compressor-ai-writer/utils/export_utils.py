@@ -1,10 +1,11 @@
 from io import BytesIO
+from pathlib import Path
 
 from docx import Document
 
 
 def markdown_to_text(markdown_text: str) -> str:
-    """将简单 Markdown 转为纯文本，便于 TXT 下载。"""
+    """Convert simple Markdown to plain text for TXT export."""
     lines: list[str] = []
 
     for line in (markdown_text or "").splitlines():
@@ -18,12 +19,13 @@ def markdown_to_text(markdown_text: str) -> str:
     return "\n".join(lines).strip()
 
 
-def markdown_to_docx_bytes(markdown_text: str) -> bytes:
-    """
-    将 Markdown 文章转换为 Word 文件字节。
+def markdown_to_txt(markdown_text: str) -> str:
+    """Compatibility wrapper with explicit TXT naming."""
+    return markdown_to_text(markdown_text)
 
-    当前版本支持常见标题、项目符号和普通段落，适合内部下载后继续编辑。
-    """
+
+def markdown_to_docx_bytes(markdown_text: str) -> bytes:
+    """Convert simple Markdown to Word document bytes."""
     document = Document()
 
     for raw_line in (markdown_text or "").splitlines():
@@ -46,3 +48,23 @@ def markdown_to_docx_bytes(markdown_text: str) -> bytes:
     buffer = BytesIO()
     document.save(buffer)
     return buffer.getvalue()
+
+
+def markdown_to_docx(markdown_text: str) -> bytes:
+    """Compatibility wrapper with explicit DOCX naming."""
+    return markdown_to_docx_bytes(markdown_text)
+
+
+def save_article_exports(markdown_text: str, output_dir: Path, filename_prefix: str) -> dict[str, Path]:
+    """Save Markdown, TXT, and Word exports for an article."""
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    paths = {
+        "markdown_path": output_dir / f"{filename_prefix}.md",
+        "txt_path": output_dir / f"{filename_prefix}.txt",
+        "docx_path": output_dir / f"{filename_prefix}.docx",
+    }
+    paths["markdown_path"].write_text(markdown_text or "", encoding="utf-8")
+    paths["txt_path"].write_text(markdown_to_txt(markdown_text), encoding="utf-8")
+    paths["docx_path"].write_bytes(markdown_to_docx(markdown_text))
+    return paths

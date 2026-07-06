@@ -9,7 +9,7 @@ import streamlit as st
 from utils.ai_writer import generate_article_with_ai
 from utils.article_generator import generate_article_topics, generate_full_article
 from utils.article_reviewer import optimize_article_with_ai, review_article
-from utils.export_utils import markdown_to_docx_bytes, markdown_to_text
+from utils.export_utils import markdown_to_docx_bytes, markdown_to_text, save_article_exports
 from utils.file_parser import parse_file
 from utils.knowledge_extractor import extract_knowledge
 from utils.planning_agent import generate_writing_plan
@@ -156,15 +156,18 @@ def save_review_result(review_result: dict) -> Path:
     return save_json(REVIEWS_DIR / f"{build_timestamp()}_review.json", review_result)
 
 
-def save_optimized_article(optimized_article: dict) -> tuple[Path, Path]:
-    """保存 AI 优化后的文章。"""
+def save_optimized_article(optimized_article, provider, model):
+    """Save optimized article exports and JSON."""
     timestamp = build_timestamp()
-    markdown_path = OPTIMIZED_DIR / f"{timestamp}_optimized.md"
-    json_path = OPTIMIZED_DIR / f"{timestamp}_optimized.json"
-    markdown_path.write_text(optimized_article["optimized_markdown"], encoding="utf-8")
-    save_json(json_path, optimized_article)
-    return markdown_path, json_path
+    provider_name = safe_name_part(provider or optimized_article.get("provider", "ai"))
+    model_name = safe_name_part(model or optimized_article.get("model", "model"))
+    filename_prefix = f"{timestamp}_{provider_name}_{model_name}_optimized_article"
+    markdown = optimized_article["optimized_markdown"]
 
+    export_paths = save_article_exports(markdown, ARTICLES_DIR, filename_prefix)
+    json_path = OPTIMIZED_DIR / f"{filename_prefix}.json"
+    save_json(json_path, optimized_article)
+    return export_paths, json_path
 
 def reset_workflow_state() -> None:
     """上传新资料时清空旧资料相关状态。"""
@@ -189,6 +192,8 @@ def reset_workflow_state() -> None:
         "review_result",
         "review_json_path",
         "optimized_article",
+        "optimized_article_markdown",
+        "optimized_article_exports",
         "optimized_markdown_path",
         "optimized_json_path",
     ]:
@@ -397,6 +402,33 @@ def render_article_downloads(markdown_text: str, filename_prefix: str) -> None:
             "下载 Word",
             markdown_to_docx_bytes(markdown_text),
             f"{filename_prefix}.docx",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+
+
+def render_optimized_article_downloads(export_paths):
+    """Provide download buttons for optimized article exports."""
+    st.success("优化版文章生成完成")
+    md_col, txt_col, word_col = st.columns(3)
+    with md_col:
+        st.download_button(
+            "下载优化版 Markdown",
+            Path(export_paths["markdown_path"]).read_bytes(),
+            Path(export_paths["markdown_path"]).name,
+            "text/markdown",
+        )
+    with txt_col:
+        st.download_button(
+            "下载优化版 TXT",
+            Path(export_paths["txt_path"]).read_bytes(),
+            Path(export_paths["txt_path"]).name,
+            "text/plain",
+        )
+    with word_col:
+        st.download_button(
+            "下载优化版 Word",
+            Path(export_paths["docx_path"]).read_bytes(),
+            Path(export_paths["docx_path"]).name,
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         )
 
@@ -713,11 +745,19 @@ def main() -> None:
                         provider=ai_provider,
                         model_override=selected_ai_model,
                     )
-                    markdown_path, json_path = save_optimized_article(optimized_article)
+                    optimized_markdown = optimized_article["optimized_markdown"]
                     st.session_state["optimized_article"] = optimized_article
-                    st.session_state["optimized_markdown_path"] = markdown_path
-                    st.session_state["optimized_json_path"] = json_path
-                    status_placeholder.success("AI状态：AI 优化文章完成。")
+                    st.session_state["optimized_article_markdown"] = optimized_markdown
+                    try:
+                        export_paths, json_path = save_optimized_article(optimized_article, ai_provider, selected_ai_model)
+                        export_paths = {key: str(path) for key, path in export_paths.items()}
+                        st.session_state["optimized_article_exports"] = export_paths
+                        st.session_state["optimized_markdown_path"] = export_paths["markdown_path"]
+                        st.session_state["optimized_json_path"] = json_path
+                        status_placeholder.success("AI状态：AI 优化文章完成。")
+                    except Exception as export_exc:
+                        st.session_state.pop("optimized_article_exports", None)
+                        status_placeholder.warning(f"优化文章已生成，但导出文件失败：{export_exc}")
                 except Exception as exc:
                     status_placeholder.error(f"AI状态：AI 优化文章失败：{exc}")
 
@@ -727,11 +767,18 @@ def main() -> None:
 
     if "optimized_article" in st.session_state:
         st.subheader("AI 优化后文章")
-        st.write(f"**优化后标题：** {st.session_state['optimized_article']['optimized_title']}")
-        st.markdown(st.session_state["optimized_article"]["optimized_markdown"])
+        st.write("**优化后标题：** " + st.session_state["optimized_article"]["optimized_title"])
+        st.markdown(st.session_state.get("optimized_article_markdown", st.session_state["optimized_article"]["optimized_markdown"]))
         st.info(st.session_state["optimized_article"]["risk_check"])
-        st.write(f"优化 Markdown 保存路径：`{st.session_state['optimized_markdown_path']}`")
-        st.write(f"优化 JSON 保存路径：`{st.session_state['optimized_json_path']}`")
+        if st.session_state.get("optimized_article_exports"):
+            render_optimized_article_downloads(st.session_state["optimized_article_exports"])
+            st.write("优化 Markdown 保存路径：`{}`".format(st.session_state["optimized_article_exports"]["markdown_path"]))
+            st.write("优化 TXT 保存路径：`{}`".format(st.session_state["optimized_article_exports"]["txt_path"]))
+            st.write("优化 Word 保存路径：`{}`".format(st.session_state["optimized_article_exports"]["docx_path"]))
+        elif st.session_state.get("optimized_markdown_path"):
+            st.write("优化 Markdown 保存路径：`{}`".format(st.session_state["optimized_markdown_path"]))
+        if st.session_state.get("optimized_json_path"):
+            st.write("优化 JSON 保存路径：`{}`".format(st.session_state["optimized_json_path"]))
 
     render_history()
 
