@@ -177,6 +177,9 @@ def reset_workflow_state() -> None:
         "knowledge_json_path",
         "topics",
         "topics_json_path",
+        "article_topics",
+        "selected_topic_index",
+        "selected_article_title",
         "writing_plan",
         "writing_plan_json_path",
         "current_article_markdown",
@@ -190,6 +193,43 @@ def reset_workflow_state() -> None:
         "optimized_json_path",
     ]:
         st.session_state.pop(key, None)
+
+
+def normalize_article_topics(topics) -> list[dict]:
+    """规范化选题结构，兼容字符串列表和旧字段。"""
+    normalized_topics: list[dict] = []
+
+    for index, item in enumerate((topics or [])[:10], start=1):
+        if isinstance(item, str):
+            topic = {"title": item}
+        elif isinstance(item, dict):
+            topic = dict(item)
+        else:
+            continue
+
+        title = str(topic.get("title", "")).strip()
+        if not title:
+            continue
+
+        risk_notes = topic.get("risk_notes", "")
+        if isinstance(risk_notes, list):
+            risk_notes = "；".join(str(note) for note in risk_notes)
+
+        normalized_topics.append(
+            {
+                "index": topic.get("index", index),
+                "title": title,
+                "topic_type": topic.get("topic_type", "未分类"),
+                "writing_angle": topic.get("writing_angle") or topic.get("angle", ""),
+                "target_customer": topic.get("target_customer", ""),
+                "platform": topic.get("platform", ""),
+                "source_basis": topic.get("source_basis") or topic.get("reason", ""),
+                "conversion_potential": topic.get("conversion_potential", ""),
+                "risk_notes": risk_notes,
+            }
+        )
+
+    return normalized_topics
 
 
 def writing_plan_to_outline(writing_plan: dict) -> dict:
@@ -262,17 +302,51 @@ def add_article_history(article: dict, paths: dict[str, Path], source: str) -> N
 def render_topics(topics: list[dict]) -> None:
     """展示选题列表。"""
     st.subheader("文章选题")
-    for index, topic in enumerate(topics, start=1):
-        with st.expander(f"{index}. {topic['title']}", expanded=index == 1):
+    for topic in topics:
+        index = topic.get("index", 1)
+        with st.expander(f"选题 {index}：{topic['title']}", expanded=index == 1):
             st.write(f"**选题类型：** {topic.get('topic_type', '未分类')}")
-            st.write(f"**写作角度：** {topic.get('writing_angle') or topic.get('angle', '')}")
+            st.write(f"**写作角度：** {topic.get('writing_angle', '')}")
             st.write(f"**适合客户：** {topic.get('target_customer', '')}")
             st.write(f"**适合平台：** {topic.get('platform', '')}")
-            st.write(f"**资料依据：** {topic.get('source_basis') or topic.get('reason', '')}")
+            st.write(f"**资料依据：** {topic.get('source_basis', '')}")
             st.write(f"**转化潜力：** {topic.get('conversion_potential', '')}")
-            risk_notes = topic.get("risk_notes", [])
+            risk_notes = topic.get("risk_notes", "")
             if risk_notes:
-                st.write("**风险提醒：** " + "；".join(risk_notes))
+                st.write(f"**风险提醒：** {risk_notes}")
+
+
+def render_topic_selector() -> str:
+    """渲染选题下拉框和可编辑标题输入框，返回最终标题。"""
+    topics = st.session_state.get("article_topics", [])
+
+    if not topics:
+        st.info("请先生成文章选题。")
+        st.session_state.setdefault("selected_article_title", "")
+        st.text_input("当前文章标题，可手动修改", key="selected_article_title")
+        return st.session_state.get("selected_article_title", "")
+
+    options = [f"选题 {topic['index']}：{topic['title']}" for topic in topics]
+    current_index = st.session_state.get("selected_topic_index", 0)
+    current_index = min(max(current_index, 0), len(options) - 1)
+    st.session_state.setdefault("selected_article_title", topics[current_index]["title"])
+
+    def on_topic_change() -> None:
+        """选题下拉框变化时，同步当前标题输入框。"""
+        selected_label = st.session_state["topic_selectbox"]
+        selected_index = options.index(selected_label)
+        st.session_state["selected_topic_index"] = selected_index
+        st.session_state["selected_article_title"] = topics[selected_index]["title"]
+
+    st.selectbox(
+        "请选择一个文章标题",
+        options,
+        index=current_index,
+        key="topic_selectbox",
+        on_change=on_topic_change,
+    )
+    st.text_input("当前文章标题，可手动修改", key="selected_article_title")
+    return st.session_state.get("selected_article_title", "")
 
 
 def render_writing_plan(plan: dict) -> None:
@@ -471,56 +545,61 @@ def main() -> None:
         selected_ai_model = st.selectbox("OpenAI模型", ["gpt-4o-mini", "gpt-4o"], index=0)
 
     if st.button("生成文章选题"):
+        status_placeholder = st.empty()
         try:
-            wait_message = f"正在调用 {ai_provider} / {selected_ai_model} 生成候选选题，并进行去重筛选……"
-            st.info(wait_message)
-            with st.spinner(wait_message):
-                topics = generate_article_topics(
-                    knowledge,
-                    platform,
-                    target_customer,
-                    article_purpose,
-                    style,
-                    topic_style=topic_style,
-                    randomness=randomness,
+            status_placeholder.info(f"AI状态：正在调用 {ai_provider} / {selected_ai_model} 生成文章选题，请等待 10-60 秒……")
+            topics = generate_article_topics(
+                knowledge,
+                platform,
+                target_customer,
+                article_purpose,
+                style,
+                topic_style=topic_style,
+                randomness=randomness,
+                provider=ai_provider,
+                model_override=selected_ai_model,
+            )
+            article_topics = normalize_article_topics(topics)
+            st.session_state["article_topics"] = article_topics
+            st.session_state["topics"] = article_topics
+            st.session_state["topics_json_path"] = save_topics(article_topics)
+            if article_topics:
+                st.session_state["selected_topic_index"] = 0
+                st.session_state["selected_article_title"] = article_topics[0]["title"]
+            if len(article_topics) < 10:
+                st.warning("当前资料可生成的有效选题不足 10 个。")
+            status_placeholder.success("AI状态：文章选题生成完成。")
+        except Exception as exc:
+            status_placeholder.error(f"AI状态：文章选题生成失败：{exc}")
+
+    if "article_topics" in st.session_state:
+        render_topics(st.session_state["article_topics"])
+
+    selected_topic = render_topic_selector()
+
+    if st.button("生成写作方案"):
+        status_placeholder = st.empty()
+        try:
+            topic = st.session_state.get("selected_article_title", "").strip()
+            if not topic:
+                st.warning("请先选择或输入文章标题。")
+            else:
+                status_placeholder.info(f"AI状态：正在调用 {ai_provider} / {selected_ai_model} 生成写作方案，请等待 10-60 秒……")
+                writing_plan = generate_writing_plan(
+                    topic=topic,
+                    knowledge=knowledge,
+                    platform=platform,
+                    target_customer=target_customer,
+                    article_purpose=article_purpose,
+                    style=style,
                     provider=ai_provider,
                     model_override=selected_ai_model,
                 )
-            st.session_state["topics"] = topics
-            st.session_state["topics_json_path"] = save_topics(topics)
-            st.success("文章选题生成完成。")
-        except Exception as exc:
-            st.error(f"文章选题生成失败：{exc}")
-
-    if "topics" in st.session_state:
-        render_topics(st.session_state["topics"])
-
-    default_topic = st.session_state.get("topics", [{}])[0].get("title", "") if st.session_state.get("topics") else ""
-    selected_topic = st.text_input("请输入或选择一个文章标题", value=default_topic)
-
-    if st.button("生成写作方案"):
-        try:
-            if not selected_topic.strip():
-                st.warning("请先输入一个文章标题。")
-            else:
-                wait_message = f"正在调用 {ai_provider} / {selected_ai_model} 生成写作方案，请等待 10-60 秒……"
-                st.info(wait_message)
-                with st.spinner(wait_message):
-                    writing_plan = generate_writing_plan(
-                        topic=selected_topic.strip(),
-                        knowledge=knowledge,
-                        platform=platform,
-                        target_customer=target_customer,
-                        article_purpose=article_purpose,
-                        style=style,
-                        provider=ai_provider,
-                        model_override=selected_ai_model,
-                    )
                 st.session_state["writing_plan"] = writing_plan
                 st.session_state["writing_plan_json_path"] = save_writing_plan(writing_plan)
-                st.success("写作方案生成完成。")
+                status_placeholder.success("AI状态：写作方案生成完成。")
         except Exception as exc:
-            st.error(f"写作方案生成失败：{exc}")
+            status_placeholder.error(f"AI状态：写作方案生成失败：{exc}")
 
     if "writing_plan" in st.session_state:
         render_writing_plan(st.session_state["writing_plan"])
@@ -529,41 +608,40 @@ def main() -> None:
     generate_col, fallback_col = st.columns(2)
     with generate_col:
         if st.button("生成文章", type="primary"):
+            status_placeholder = st.empty()
             try:
                 if "writing_plan" not in st.session_state:
                     st.warning("请先生成写作方案。")
                 else:
-                    wait_message = f"正在调用 {ai_provider} / {selected_ai_model} 生成文章，请等待 10-60 秒……"
-                    st.info(wait_message)
-                    with st.spinner(wait_message):
-                        article_result = generate_article_with_ai(
-                            writing_plan=st.session_state["writing_plan"],
-                            knowledge=knowledge,
-                            platform=platform,
-                            target_customer=target_customer,
-                            article_purpose=article_purpose,
-                            style=style,
-                            provider=ai_provider,
-                            model_override=selected_ai_model,
-                        )
+                    status_placeholder.info(f"AI状态：正在调用 {ai_provider} / {selected_ai_model} 生成文章，请等待 10-60 秒……")
+                    article_result = generate_article_with_ai(
+                        writing_plan=st.session_state["writing_plan"],
+                        knowledge=knowledge,
+                        platform=platform,
+                        target_customer=target_customer,
+                        article_purpose=article_purpose,
+                        style=style,
+                        provider=ai_provider,
+                        model_override=selected_ai_model,
+                    )
                     paths = save_article_files(article_result, source="ai")
                     st.session_state["current_article_markdown"] = article_result["content_markdown"]
                     st.session_state["current_article_result"] = article_result
                     st.session_state["current_article_paths"] = paths
                     st.session_state["current_article_source"] = "AI"
                     add_article_history(article_result, paths, "AI")
-                    st.success("文章生成完成。")
+                    status_placeholder.success("AI状态：文章生成完成。")
             except Exception as exc:
-                st.error(str(exc))
-                st.warning("AI 生成失败。你可以检查 API Key、额度、网络代理，或者点击“使用本地模板兜底生成”。")
+                status_placeholder.error(f"AI状态：文章生成失败：{exc}")
 
     with fallback_col:
         if st.button("使用本地模板兜底生成"):
+            status_placeholder = st.empty()
             try:
                 if "writing_plan" not in st.session_state:
                     st.warning("请先生成写作方案。本地模板兜底依赖写作方案的基础结构。")
                 else:
-                    st.info("本地模板兜底仅支持基础结构，生成质量低于 AI 文章。")
+                    status_placeholder.info("状态：正在使用本地模板生成文章……")
                     outline = writing_plan_to_outline(st.session_state["writing_plan"])
                     article_result = generate_full_article(outline, knowledge, platform, target_customer, article_purpose, style)
                     paths = save_article_files(article_result, source="template")
@@ -572,9 +650,9 @@ def main() -> None:
                     st.session_state["current_article_paths"] = paths
                     st.session_state["current_article_source"] = "本地模板"
                     add_article_history(article_result, paths, "本地模板")
-                    st.success("本地模板文章生成完成。")
+                    status_placeholder.success("状态：本地模板文章生成完成。")
             except Exception as exc:
-                st.error(f"本地模板兜底生成失败：{exc}")
+                status_placeholder.error(f"状态：本地模板生成失败：{exc}")
 
     if "current_article_result" in st.session_state:
         article = st.session_state["current_article_result"]
@@ -603,7 +681,9 @@ def main() -> None:
 
         with review_col:
             if st.button("文章质检"):
+                status_placeholder = st.empty()
                 try:
+                    status_placeholder.info("状态：正在检查文章质量……")
                     review_result = review_article(
                         st.session_state["current_article_markdown"],
                         knowledge,
@@ -614,33 +694,32 @@ def main() -> None:
                     )
                     st.session_state["review_result"] = review_result
                     st.session_state["review_json_path"] = save_review_result(review_result)
-                    st.success("文章质检完成。")
+                    status_placeholder.success("状态：文章质检完成。")
                 except Exception as exc:
-                    st.error(f"文章质检失败：{exc}")
+                    status_placeholder.error(f"状态：文章质检失败：{exc}")
 
         with optimize_col:
             if st.button("AI 优化文章"):
+                status_placeholder = st.empty()
                 try:
-                    wait_message = f"正在调用 {ai_provider} / {selected_ai_model} 优化文章，请等待 10-60 秒……"
-                    st.info(wait_message)
-                    with st.spinner(wait_message):
-                        optimized_article = optimize_article_with_ai(
-                            st.session_state["current_article_markdown"],
-                            knowledge,
-                            platform,
-                            target_customer,
-                            article_purpose,
-                            style,
-                            provider=ai_provider,
-                            model_override=selected_ai_model,
-                        )
+                    status_placeholder.info(f"AI状态：正在调用 {ai_provider} / {selected_ai_model} 优化文章，请等待 10-60 秒……")
+                    optimized_article = optimize_article_with_ai(
+                        st.session_state["current_article_markdown"],
+                        knowledge,
+                        platform,
+                        target_customer,
+                        article_purpose,
+                        style,
+                        provider=ai_provider,
+                        model_override=selected_ai_model,
+                    )
                     markdown_path, json_path = save_optimized_article(optimized_article)
                     st.session_state["optimized_article"] = optimized_article
                     st.session_state["optimized_markdown_path"] = markdown_path
                     st.session_state["optimized_json_path"] = json_path
-                    st.success("AI 优化文章完成。")
+                    status_placeholder.success("AI状态：AI 优化文章完成。")
                 except Exception as exc:
-                    st.error(f"AI 优化文章失败：{exc}")
+                    status_placeholder.error(f"AI状态：AI 优化文章失败：{exc}")
 
     if "review_result" in st.session_state:
         render_review_result(st.session_state["review_result"])
