@@ -12,6 +12,7 @@ from utils.article_reviewer import optimize_article_with_ai, review_article
 from utils.export_utils import markdown_to_docx_bytes, markdown_to_text, save_article_exports
 from utils.file_parser import parse_file
 from utils.knowledge_extractor import extract_knowledge
+from utils.knowledge_retriever import build_augmented_knowledge
 from utils.planning_agent import generate_writing_plan
 
 
@@ -310,25 +311,17 @@ def render_topics(topics: list[dict]) -> None:
     for topic in topics:
         index = topic.get("index", 1)
         with st.expander(f"选题 {index}：{topic['title']}", expanded=index == 1):
-            st.write(f"**选题类型：** {topic.get('topic_type', '未分类')}")
-            st.write(f"**写作角度：** {topic.get('writing_angle', '')}")
-            st.write(f"**适合客户：** {topic.get('target_customer', '')}")
-            st.write(f"**适合平台：** {topic.get('platform', '')}")
-            st.write(f"**资料依据：** {topic.get('source_basis', '')}")
-            st.write(f"**转化潜力：** {topic.get('conversion_potential', '')}")
-            risk_notes = topic.get("risk_notes", "")
-            if risk_notes:
-                st.write(f"**风险提醒：** {risk_notes}")
+            st.write(f"**推荐理由：** {topic.get('source_basis', '') or '基于当前资料生成'}")
+            st.write(f"**写作方向：** {topic.get('writing_angle', '') or '待结合资料展开'}")
 
 
 def render_topic_selector() -> str:
-    """渲染选题下拉框和可编辑标题输入框，返回最终标题。"""
+    """渲染选题下拉框，标题输入框由文章主题区域统一提供。"""
     topics = st.session_state.get("article_topics", [])
 
     if not topics:
         st.info("请先生成文章选题。")
         st.session_state.setdefault("selected_article_title", "")
-        st.text_input("当前文章标题，可手动修改", key="selected_article_title")
         return st.session_state.get("selected_article_title", "")
 
     options = [f"选题 {topic['index']}：{topic['title']}" for topic in topics]
@@ -342,51 +335,57 @@ def render_topic_selector() -> str:
         selected_index = options.index(selected_label)
         st.session_state["selected_topic_index"] = selected_index
         st.session_state["selected_article_title"] = topics[selected_index]["title"]
+        st.session_state["article_title_input"] = topics[selected_index]["title"]
 
+    st.session_state["topic_selectbox"] = options[current_index]
     st.selectbox(
         "请选择一个文章标题",
         options,
-        index=current_index,
         key="topic_selectbox",
         on_change=on_topic_change,
     )
-    st.text_input("当前文章标题，可手动修改", key="selected_article_title")
     return st.session_state.get("selected_article_title", "")
 
 
 def render_writing_plan(plan: dict) -> None:
-    """用用户可读结构展示写作方案。"""
-    st.subheader("写作方案")
+    """用摘要和可展开详情展示写作方案。"""
+    st.subheader("📝 AI写作方案")
 
     if plan.get("parse_error"):
         st.error("写作方案 JSON 解析失败，需要人工检查 AI 原始返回。")
         st.code(plan.get("raw_response", ""), language="markdown")
         return
 
-    st.write(f"**文章核心角度：** {plan.get('core_angle', '')}")
-    st.write(f"**文章主观点：** {plan.get('main_argument', '')}")
-    st.write(f"**开头策略：** {plan.get('opening_strategy', '')}")
-    st.write(f"**CTA 策略：** {plan.get('cta_strategy', '')}")
+    st.write(f"**核心方向：** {plan.get('core_angle') or plan.get('main_argument') or '待生成'}")
+    st.write(f"**目标读者：** {plan.get('target_customer') or '工业企业客户'}")
+    st.markdown("**文章结构：**")
+    for index, section in enumerate(plan.get("article_structure", [])[:3], start=1):
+        st.write(f"{index}. {section.get('heading', '小节')}")
 
-    st.markdown("#### 读者痛点")
-    for item in plan.get("reader_pain_points", []) or ["暂无"]:
-        st.write(f"- {item}")
+    with st.expander("展开查看完整方案", expanded=False):
+        st.write(f"**文章主观点：** {plan.get('main_argument', '')}")
+        st.write(f"**开头策略：** {plan.get('opening_strategy', '')}")
+        st.write(f"**CTA 策略：** {plan.get('cta_strategy', '')}")
 
-    st.markdown("#### 文章结构")
-    for index, section in enumerate(plan.get("article_structure", []), start=1):
-        st.write(f"**{index}. {section.get('heading', '小节')}**")
-        st.write(f"写作目的：{section.get('purpose', '')}")
-        for point in section.get("key_points", []):
-            st.write(f"- {point}")
-
-    for label, key in [
-        ("建议使用的知识点", "knowledge_to_use"),
-        ("外部检索关键词", "external_research_keywords"),
-        ("风险提醒", "risk_notes"),
-    ]:
-        st.markdown(f"#### {label}")
-        for item in plan.get(key, []) or ["暂无"]:
+        st.markdown("#### 读者痛点")
+        for item in plan.get("reader_pain_points", []) or ["暂无"]:
             st.write(f"- {item}")
+
+        st.markdown("#### 完整文章结构")
+        for index, section in enumerate(plan.get("article_structure", []), start=1):
+            st.write(f"**{index}. {section.get('heading', '小节')}**")
+            st.write(f"写作目的：{section.get('purpose', '')}")
+            for point in section.get("key_points", []):
+                st.write(f"- {point}")
+
+        for label, key in [
+            ("建议使用的知识点", "knowledge_to_use"),
+            ("外部检索关键词", "external_research_keywords"),
+            ("风险提醒", "risk_notes"),
+        ]:
+            st.markdown(f"#### {label}")
+            for item in plan.get(key, []) or ["暂无"]:
+                st.write(f"- {item}")
 
 
 def render_article_downloads(markdown_text: str, filename_prefix: str) -> None:
@@ -408,7 +407,7 @@ def render_article_downloads(markdown_text: str, filename_prefix: str) -> None:
 
 def render_optimized_article_downloads(export_paths):
     """Provide download buttons for optimized article exports."""
-    st.success("优化版文章生成完成")
+    st.success("✅ 内容生成完成")
     md_col, txt_col, word_col = st.columns(3)
     with md_col:
         st.download_button(
@@ -512,16 +511,12 @@ def ensure_uploaded_file_processed(uploaded_file) -> bool:
     return True
 
 
-def main() -> None:
-    """Streamlit 页面入口。"""
-    ensure_directories()
-    st.set_page_config(page_title="空压机 AI 文章创作工作流", layout="wide")
+def render_create_article() -> None:
+    """渲染文章创作工作台，保留既有创作流程和数据状态。"""
+    st.title("创建文章")
+    st.caption("按步骤完成资料准备、选题、写作方案与文章生成。")
 
-    if not check_login():
-        st.stop()
-
-    st.title("空压机 AI 文章创作工作流")
-    st.caption("资料上传 → 选题 → 写作方案 → 生成文章")
+    st.subheader("资料准备")
 
     uploaded_file = st.file_uploader(
         "上传资料文件",
@@ -531,57 +526,83 @@ def main() -> None:
     st.info("请勿上传涉密客户资料、合同、报价单或包含个人隐私的信息。当前内部工具主要用于产品资料、培训资料和公开内容创作。")
     st.caption("建议上传非敏感资料，单个文件建议不超过 20MB。")
 
-    if uploaded_file is None:
+    if uploaded_file is None and "knowledge" not in st.session_state:
         st.info("请上传一个资料文件，系统会自动解析资料并生成内部知识库。")
-        render_history()
         return
 
-    try:
-        if not ensure_uploaded_file_processed(uploaded_file):
+    if uploaded_file is not None:
+        try:
+            if not ensure_uploaded_file_processed(uploaded_file):
+                return
+        except Exception as exc:
+            st.error(f"资料解析失败：{exc}")
             return
-    except Exception as exc:
-        st.error(f"资料解析失败：{exc}")
-        return
+    else:
+        st.info("已恢复上次上传并解析的资料，可继续创作。")
 
     knowledge = st.session_state["knowledge"]
     st.success("资料解析完成，已生成内部知识库。")
 
-    with st.expander("查看解析文本", expanded=False):
-        st.text_area("解析文本", st.session_state.get("extracted_text", ""), height=300)
-        st.write(f"原始文件保存位置：`{st.session_state.get('saved_file_path')}`")
-        st.write(f"解析文本保存位置：`{st.session_state.get('txt_path')}`")
-
-    with st.expander("查看内部知识库调试信息", expanded=False):
-        st.write(f"内部知识库保存位置：`{st.session_state.get('knowledge_json_path')}`")
-        st.json(knowledge)
-
     st.divider()
-    st.subheader("文章创作设置")
+    st.subheader("文章主题")
 
-    platform = st.selectbox("发布平台", ["公众号", "LinkedIn", "独立站博客", "短视频脚本"])
-    target_customer = st.selectbox("目标客户", ["工厂老板", "采购经理", "设备工程师", "经销商", "海外客户"])
-    article_purpose = st.selectbox("文章目的", ["科普", "获客", "SEO", "转化", "品牌背书", "产品介绍"])
-    style = st.selectbox("文章风格", ["专业技术型", "通俗科普型", "销售转化型", "行业洞察型"])
-    topic_style = st.selectbox("选题风格", ["稳妥专业", "客户痛点", "知识科普", "销售转化", "随机混合"])
-    randomness = st.selectbox("随机度", ["低", "中", "高"], index=1)
-    ai_provider = st.selectbox("AI供应商", ["deepseek", "openai"], index=0)
+    if "article_title_input" not in st.session_state:
+        st.session_state["article_title_input"] = st.session_state.get("selected_article_title", "")
+    st.text_input(
+        "文章主题",
+        placeholder="例如：食品工厂如何选择合适的螺杆空压机",
+        key="article_title_input",
+        label_visibility="collapsed",
+    )
+    st.session_state["selected_article_title"] = st.session_state["article_title_input"]
 
-    if ai_provider == "deepseek":
-        selected_ai_model = st.selectbox(
-            "DeepSeek模型",
-            ["deepseek-v4-flash", "deepseek-v4-pro"],
-            index=0,
-            help="deepseek-v4-flash 适合日常文章生成，速度快、成本低；deepseek-v4-pro 适合重要文章精修，质量更高但成本更高。",
-        )
-    else:
-        selected_ai_model = st.selectbox("OpenAI模型", ["gpt-4o-mini", "gpt-4o"], index=0)
+    st.subheader("创作设置")
+    customer_col, platform_col, style_col = st.columns(3)
+    with customer_col:
+        target_customer = st.selectbox("目标客户", ["工厂老板", "工程师", "采购经理", "海外客户"])
+    with platform_col:
+        platform_option = st.selectbox("发布平台", ["微信公众号", "LinkedIn", "官网博客", "销售资料"])
+    with style_col:
+        style_option = st.selectbox("写作角度", ["行业科普", "客户案例", "技术分析", "销售转化"])
 
-    if st.button("生成文章选题"):
+    platform = {
+        "微信公众号": "公众号",
+        "LinkedIn": "LinkedIn",
+        "官网博客": "独立站博客",
+        "销售资料": "销售资料",
+    }[platform_option]
+    style = {
+        "行业科普": "通俗科普型",
+        "客户案例": "行业洞察型",
+        "技术分析": "专业技术型",
+        "销售转化": "销售转化型",
+    }[style_option]
+    article_purpose = "获客"
+
+    with st.expander("更多创作设置", expanded=False):
+        topic_style = st.selectbox("选题风格", ["稳妥专业", "客户痛点", "知识科普", "销售转化", "随机混合"])
+        randomness = st.selectbox("随机度", ["低", "中", "高"], index=1)
+        ai_provider = st.selectbox("AI供应商", ["deepseek", "openai"], index=0)
+
+        if ai_provider == "deepseek":
+            selected_ai_model = st.selectbox(
+                "DeepSeek模型",
+                ["deepseek-v4-flash", "deepseek-v4-pro"],
+                index=0,
+                help="deepseek-v4-flash 适合日常文章生成，速度快、成本低；deepseek-v4-pro 适合重要文章精修，质量更高但成本更高。",
+            )
+        else:
+            selected_ai_model = st.selectbox("OpenAI模型", ["gpt-4o-mini", "gpt-4o"], index=0)
+
+    if st.button("生成文章选题", type="primary"):
         status_placeholder = st.empty()
         try:
-            status_placeholder.info(f"AI状态：正在调用 {ai_provider} / {selected_ai_model} 生成文章选题，请等待 10-60 秒……")
+            status_placeholder.info("✨ AI正在准备内容...")
+            topic_for_retrieval = st.session_state.get("selected_article_title", "").strip() or "空压机"
+            topic_knowledge, knowledge_context = build_augmented_knowledge(knowledge, topic_for_retrieval)
+            st.session_state["knowledge_context"] = knowledge_context
             topics = generate_article_topics(
-                knowledge,
+                topic_knowledge,
                 platform,
                 target_customer,
                 article_purpose,
@@ -600,26 +621,30 @@ def main() -> None:
                 st.session_state["selected_article_title"] = article_topics[0]["title"]
             if len(article_topics) < 10:
                 st.warning("当前资料可生成的有效选题不足 10 个。")
-            status_placeholder.success("AI状态：文章选题生成完成。")
-        except Exception as exc:
-            status_placeholder.error(f"AI状态：文章选题生成失败：{exc}")
+            status_placeholder.success("✅ 内容生成完成")
+        except Exception as e:
+            st.error(f"生成失败：{e}")
 
     if "article_topics" in st.session_state:
-        render_topics(st.session_state["article_topics"])
-
+        st.subheader("AI 推荐选题")
     selected_topic = render_topic_selector()
 
-    if st.button("生成写作方案"):
-        status_placeholder = st.empty()
-        try:
-            topic = st.session_state.get("selected_article_title", "").strip()
-            if not topic:
-                st.warning("请先选择或输入文章标题。")
-            else:
-                status_placeholder.info(f"AI状态：正在调用 {ai_provider} / {selected_ai_model} 生成写作方案，请等待 10-60 秒……")
+    generate_col, fallback_col = st.columns(2)
+    with generate_col:
+        if st.button("生成文章", type="primary"):
+            status_placeholder = st.empty()
+            try:
+                topic = st.session_state.get("selected_article_title", "").strip()
+                if not topic:
+                    st.warning("请先选择或输入文章标题。")
+                    return
+
+                status_placeholder.info("✨ AI正在准备内容...")
+                topic_knowledge, knowledge_context = build_augmented_knowledge(knowledge, topic)
+                st.session_state["knowledge_context"] = knowledge_context
                 writing_plan = generate_writing_plan(
                     topic=topic,
-                    knowledge=knowledge,
+                    knowledge=topic_knowledge,
                     platform=platform,
                     target_customer=target_customer,
                     article_purpose=article_purpose,
@@ -629,26 +654,44 @@ def main() -> None:
                 )
                 st.session_state["writing_plan"] = writing_plan
                 st.session_state["writing_plan_json_path"] = save_writing_plan(writing_plan)
-                status_placeholder.success("AI状态：写作方案生成完成。")
-        except Exception as exc:
-            status_placeholder.error(f"AI状态：写作方案生成失败：{exc}")
+                article_result = generate_article_with_ai(
+                    writing_plan=writing_plan,
+                    knowledge=topic_knowledge,
+                    platform=platform,
+                    target_customer=target_customer,
+                    article_purpose=article_purpose,
+                    style=style,
+                    provider=ai_provider,
+                    model_override=selected_ai_model,
+                )
+                paths = save_article_files(article_result, source="ai")
+                st.session_state["current_article_markdown"] = article_result["content_markdown"]
+                st.session_state["current_article_result"] = article_result
+                st.session_state["current_article_paths"] = paths
+                st.session_state["current_article_source"] = "AI"
+                add_article_history(article_result, paths, "AI")
+                status_placeholder.success("✅ 内容生成完成")
+            except Exception as exc:
+                status_placeholder.error("❌ 生成失败")
 
     if "writing_plan" in st.session_state:
         render_writing_plan(st.session_state["writing_plan"])
-        st.write(f"写作方案保存位置：`{st.session_state['writing_plan_json_path']}`")
 
-    generate_col, fallback_col = st.columns(2)
-    with generate_col:
-        if st.button("生成文章", type="primary"):
+    with fallback_col:
+        if st.button("使用本地模板兜底生成"):
             status_placeholder = st.empty()
             try:
                 if "writing_plan" not in st.session_state:
-                    st.warning("请先生成写作方案。")
-                else:
-                    status_placeholder.info(f"AI状态：正在调用 {ai_provider} / {selected_ai_model} 生成文章，请等待 10-60 秒……")
-                    article_result = generate_article_with_ai(
-                        writing_plan=st.session_state["writing_plan"],
-                        knowledge=knowledge,
+                    topic = st.session_state.get("selected_article_title", "").strip()
+                    if not topic:
+                        st.warning("请先选择或输入文章标题。")
+                        return
+                    status_placeholder.info("✨ AI正在准备内容...")
+                    topic_knowledge, knowledge_context = build_augmented_knowledge(knowledge, topic)
+                    st.session_state["knowledge_context"] = knowledge_context
+                    writing_plan = generate_writing_plan(
+                        topic=topic,
+                        knowledge=topic_knowledge,
                         platform=platform,
                         target_customer=target_customer,
                         article_purpose=article_purpose,
@@ -656,66 +699,68 @@ def main() -> None:
                         provider=ai_provider,
                         model_override=selected_ai_model,
                     )
-                    paths = save_article_files(article_result, source="ai")
-                    st.session_state["current_article_markdown"] = article_result["content_markdown"]
-                    st.session_state["current_article_result"] = article_result
-                    st.session_state["current_article_paths"] = paths
-                    st.session_state["current_article_source"] = "AI"
-                    add_article_history(article_result, paths, "AI")
-                    status_placeholder.success("AI状态：文章生成完成。")
-            except Exception as exc:
-                status_placeholder.error(f"AI状态：文章生成失败：{exc}")
-
-    with fallback_col:
-        if st.button("使用本地模板兜底生成"):
-            status_placeholder = st.empty()
-            try:
-                if "writing_plan" not in st.session_state:
-                    st.warning("请先生成写作方案。本地模板兜底依赖写作方案的基础结构。")
+                    st.session_state["writing_plan"] = writing_plan
+                    st.session_state["writing_plan_json_path"] = save_writing_plan(writing_plan)
                 else:
-                    status_placeholder.info("状态：正在使用本地模板生成文章……")
-                    outline = writing_plan_to_outline(st.session_state["writing_plan"])
-                    article_result = generate_full_article(outline, knowledge, platform, target_customer, article_purpose, style)
-                    paths = save_article_files(article_result, source="template")
-                    st.session_state["current_article_markdown"] = article_result["content_markdown"]
-                    st.session_state["current_article_result"] = article_result
-                    st.session_state["current_article_paths"] = paths
-                    st.session_state["current_article_source"] = "本地模板"
-                    add_article_history(article_result, paths, "本地模板")
-                    status_placeholder.success("状态：本地模板文章生成完成。")
+                    status_placeholder.info("✨ AI正在准备内容...")
+
+                outline = writing_plan_to_outline(st.session_state["writing_plan"])
+                topic_knowledge, knowledge_context = build_augmented_knowledge(
+                    knowledge,
+                    st.session_state.get("selected_article_title", "").strip() or "空压机",
+                )
+                st.session_state["knowledge_context"] = knowledge_context
+                article_result = generate_full_article(outline, topic_knowledge, platform, target_customer, article_purpose, style)
+                paths = save_article_files(article_result, source="template")
+                st.session_state["current_article_markdown"] = article_result["content_markdown"]
+                st.session_state["current_article_result"] = article_result
+                st.session_state["current_article_paths"] = paths
+                st.session_state["current_article_source"] = "本地模板"
+                add_article_history(article_result, paths, "本地模板")
+                status_placeholder.success("✅ 内容生成完成")
             except Exception as exc:
-                status_placeholder.error(f"状态：本地模板生成失败：{exc}")
+                status_placeholder.error("❌ 生成失败")
 
     if "current_article_result" in st.session_state:
         article = st.session_state["current_article_result"]
         markdown = st.session_state["current_article_markdown"]
         paths = st.session_state["current_article_paths"]
-        st.subheader("生成文章预览")
-        st.caption(f"生成方式：{st.session_state['current_article_source']}")
+        st.divider()
+        st.header("文章工作区")
+        st.subheader(article.get("title", st.session_state.get("selected_article_title", "未命名文章")))
         st.markdown(markdown)
-        st.write(f"Markdown 文件保存路径：`{paths['markdown']}`")
-        st.write(f"TXT 文件保存路径：`{paths['txt']}`")
-        st.write(f"Word 文件保存路径：`{paths['word']}`")
-        st.write(f"JSON 文件保存路径：`{paths['json']}`")
-        render_article_downloads(markdown, Path(paths["markdown"]).stem)
-
-        token_count = estimate_tokens(markdown)
-        provider = article.get("provider", "template")
-        model = article.get("model", "template")
-        st.subheader("Token 和费用估算")
-        st.write(f"估算 token：`{token_count}`")
-        st.write(estimate_cost(provider, model, token_count))
+        save_col, download_col = st.columns(2)
+        with save_col:
+            if st.button("保存文章", use_container_width=True):
+                saved_articles = st.session_state.setdefault("saved_articles", [])
+                if any(item["content"] == markdown for item in saved_articles):
+                    st.info("该文章已保存。")
+                else:
+                    saved_articles.insert(
+                        0,
+                        {
+                            "title": article.get("title", st.session_state.get("selected_article_title", "未命名文章")),
+                            "content": markdown,
+                            "created_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                            "platform": article.get("platform", platform),
+                            "writing_type": article.get("style", style),
+                        },
+                    )
+                    st.success("文章已保存。")
+        with download_col:
+            with st.expander("下载与导出", expanded=False):
+                render_article_downloads(markdown, Path(paths["markdown"]).stem)
 
     if st.session_state.get("current_article_markdown"):
         st.divider()
-        st.subheader("文章质检与二次优化")
+        st.subheader("文章质量分析")
         review_col, optimize_col = st.columns(2)
 
         with review_col:
-            if st.button("文章质检"):
+            if st.button("开始质量分析"):
                 status_placeholder = st.empty()
                 try:
-                    status_placeholder.info("状态：正在检查文章质量……")
+                    status_placeholder.info("✨ AI正在准备内容...")
                     review_result = review_article(
                         st.session_state["current_article_markdown"],
                         knowledge,
@@ -726,61 +771,135 @@ def main() -> None:
                     )
                     st.session_state["review_result"] = review_result
                     st.session_state["review_json_path"] = save_review_result(review_result)
-                    status_placeholder.success("状态：文章质检完成。")
+                    status_placeholder.success("✅ 内容生成完成")
                 except Exception as exc:
-                    status_placeholder.error(f"状态：文章质检失败：{exc}")
+                    status_placeholder.error("❌ 生成失败")
 
         with optimize_col:
             if st.button("AI 优化文章"):
-                status_placeholder = st.empty()
-                try:
-                    status_placeholder.info(f"AI状态：正在调用 {ai_provider} / {selected_ai_model} 优化文章，请等待 10-60 秒……")
-                    optimized_article = optimize_article_with_ai(
-                        st.session_state["current_article_markdown"],
-                        knowledge,
-                        platform,
-                        target_customer,
-                        article_purpose,
-                        style,
-                        provider=ai_provider,
-                        model_override=selected_ai_model,
-                    )
-                    optimized_markdown = optimized_article["optimized_markdown"]
-                    st.session_state["optimized_article"] = optimized_article
-                    st.session_state["optimized_article_markdown"] = optimized_markdown
+                st.session_state["show_optimization_options"] = True
+
+            if st.session_state.get("show_optimization_options"):
+                optimization_focus = st.selectbox(
+                    "优化方向",
+                    ["更专业", "客户视角", "销售转化", "SEO优化"],
+                    key="optimization_focus",
+                )
+                optimization_style = {
+                    "更专业": "专业技术型",
+                    "客户视角": "行业洞察型",
+                    "销售转化": "销售转化型",
+                    "SEO优化": "通俗科普型",
+                }[optimization_focus]
+                if st.button("开始 AI 优化"):
+                    status_placeholder = st.empty()
                     try:
-                        export_paths, json_path = save_optimized_article(optimized_article, ai_provider, selected_ai_model)
-                        export_paths = {key: str(path) for key, path in export_paths.items()}
-                        st.session_state["optimized_article_exports"] = export_paths
-                        st.session_state["optimized_markdown_path"] = export_paths["markdown_path"]
-                        st.session_state["optimized_json_path"] = json_path
-                        status_placeholder.success("AI状态：AI 优化文章完成。")
-                    except Exception as export_exc:
-                        st.session_state.pop("optimized_article_exports", None)
-                        status_placeholder.warning(f"优化文章已生成，但导出文件失败：{export_exc}")
-                except Exception as exc:
-                    status_placeholder.error(f"AI状态：AI 优化文章失败：{exc}")
+                        status_placeholder.info("✨ AI正在准备内容...")
+                        optimized_article = optimize_article_with_ai(
+                            st.session_state["current_article_markdown"],
+                            knowledge,
+                            platform,
+                            target_customer,
+                            article_purpose,
+                            optimization_style,
+                            provider=ai_provider,
+                            model_override=selected_ai_model,
+                        )
+                        optimized_markdown = optimized_article["optimized_markdown"]
+                        st.session_state["optimized_article"] = optimized_article
+                        st.session_state["optimized_article_markdown"] = optimized_markdown
+                        try:
+                            export_paths, json_path = save_optimized_article(optimized_article, ai_provider, selected_ai_model)
+                            export_paths = {key: str(path) for key, path in export_paths.items()}
+                            st.session_state["optimized_article_exports"] = export_paths
+                            st.session_state["optimized_markdown_path"] = export_paths["markdown_path"]
+                            st.session_state["optimized_json_path"] = json_path
+                            status_placeholder.success("✅ 内容生成完成")
+                        except Exception as export_exc:
+                            st.session_state.pop("optimized_article_exports", None)
+                            status_placeholder.error("❌ 生成失败")
+                    except Exception as exc:
+                        status_placeholder.error("❌ 生成失败")
 
     if "review_result" in st.session_state:
         render_review_result(st.session_state["review_result"])
-        st.write(f"质检 JSON 保存路径：`{st.session_state['review_json_path']}`")
 
     if "optimized_article" in st.session_state:
-        st.subheader("AI 优化后文章")
-        st.write("**优化后标题：** " + st.session_state["optimized_article"]["optimized_title"])
-        st.markdown(st.session_state.get("optimized_article_markdown", st.session_state["optimized_article"]["optimized_markdown"]))
-        st.info(st.session_state["optimized_article"]["risk_check"])
-        if st.session_state.get("optimized_article_exports"):
-            render_optimized_article_downloads(st.session_state["optimized_article_exports"])
-            st.write("优化 Markdown 保存路径：`{}`".format(st.session_state["optimized_article_exports"]["markdown_path"]))
-            st.write("优化 TXT 保存路径：`{}`".format(st.session_state["optimized_article_exports"]["txt_path"]))
-            st.write("优化 Word 保存路径：`{}`".format(st.session_state["optimized_article_exports"]["docx_path"]))
-        elif st.session_state.get("optimized_markdown_path"):
-            st.write("优化 Markdown 保存路径：`{}`".format(st.session_state["optimized_markdown_path"]))
-        if st.session_state.get("optimized_json_path"):
-            st.write("优化 JSON 保存路径：`{}`".format(st.session_state["optimized_json_path"]))
+        with st.expander("查看优化后的文章", expanded=False):
+            st.write("**优化后标题：** " + st.session_state["optimized_article"]["optimized_title"])
+            st.markdown(st.session_state.get("optimized_article_markdown", st.session_state["optimized_article"]["optimized_markdown"]))
+            st.info(st.session_state["optimized_article"]["risk_check"])
+            if st.session_state.get("optimized_article_exports"):
+                render_optimized_article_downloads(st.session_state["optimized_article_exports"])
 
-    render_history()
+
+def render_placeholder_page(page_name: str) -> None:
+    """渲染第一阶段暂未开放的导航页。"""
+    st.title(page_name)
+    st.info("该功能正在规划中，敬请期待。")
+
+
+def main() -> None:
+    """Streamlit 页面入口。"""
+    ensure_directories()
+    st.set_page_config(page_title="空压机 AI 内容助手", layout="wide")
+
+    if not check_login():
+        st.stop()
+
+    navigation_items = ["创建文章", "我的文章", "知识库", "设置"]
+    if st.session_state.get("sidebar_navigation") not in navigation_items:
+        st.session_state["sidebar_navigation"] = "创建文章"
+
+    with st.sidebar:
+        st.title("空压机 AI 内容助手")
+        page = st.radio(
+            "导航",
+            navigation_items,
+            key="sidebar_navigation",
+            label_visibility="collapsed",
+        )
+
+    if page == "创建文章":
+        render_create_article()
+    elif page == "我的文章":
+        st.title("我的文章")
+        if st.session_state.get("saved_articles"):
+            for index, item in enumerate(st.session_state["saved_articles"]):
+                with st.expander(item["title"]):
+                    st.caption(f"{item['created_at']}｜{item['platform']}｜{item['writing_type']}")
+                    st.markdown(item["content"])
+                    export_format = st.selectbox(
+                        "导出文章 ▼",
+                        ["Word", "Markdown", "TXT"],
+                        key=f"saved_article_export_format_{index}",
+                    )
+                    filename_prefix = safe_name_part(item["title"]) or "article"
+                    if export_format == "Word":
+                        export_data = markdown_to_docx_bytes(item["content"])
+                        export_filename = f"{filename_prefix}.docx"
+                        export_mime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    elif export_format == "Markdown":
+                        export_data = item["content"].encode("utf-8")
+                        export_filename = f"{filename_prefix}.md"
+                        export_mime = "text/markdown"
+                    else:
+                        export_data = markdown_to_text(item["content"]).encode("utf-8")
+                        export_filename = f"{filename_prefix}.txt"
+                        export_mime = "text/plain"
+                    st.download_button(
+                        "导出文章",
+                        export_data,
+                        export_filename,
+                        export_mime,
+                        key=f"saved_article_export_button_{index}",
+                    )
+        elif st.session_state.get("article_history"):
+            render_history()
+        else:
+            st.info("暂未生成文章。")
+    else:
+        render_placeholder_page(page)
 
 
 if __name__ == "__main__":
